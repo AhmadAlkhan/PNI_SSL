@@ -1,0 +1,79 @@
+# EfficientNet-B3 Configuration for PAIP-Only Training
+# =====================================================
+# Optimized for smaller dataset (105 train+val slides vs ~307 original).
+#
+# Key differences from efficientnet_config.yaml:
+#   - Lower LR (1e-4 vs 2e-4) for stability on smaller data
+#   - Higher dropout (0.35 vs 0.3) for more regularization
+#   - Smaller batch size (48 vs 64) for better gradient estimates
+#   - Light label smoothing (0.05 vs 0.1)
+#   - Standard focal loss (not class_balanced_focal) to avoid double-balancing
+#   - More patient early stopping (20 vs 15)
+
+model:
+  name: "efficientnet_b3"
+  source: "timm"
+  model_id: "efficientnet_b3.ra2_in1k"  # RandAugment trained
+
+  # Architecture
+  architecture:
+    type: "cnn"
+    input_size: 224
+
+  variant: "b3"
+
+  # Classifier head -- increased dropout for small dataset
+  classifier:
+    hidden_dims: [256]
+    dropout: 0.35          # Up from 0.3
+    activation: "silu"     # Swish activation (native to EfficientNet)
+
+  # Drop connect rate
+  drop_connect_rate: 0.2
+
+# EfficientNet-specific training parameters
+training:
+  lr: 1e-4                 # Down from 2e-4 for stability
+
+  # Optimizer
+  optimizer: "adamw"
+  weight_decay: 0.01
+
+  # Scheduler
+  scheduler: "cosine"
+  warmup_epochs: 5         # Slightly longer warmup (up from 3)
+
+  # Batch size -- smaller for better gradient estimates on small dataset
+  batch_size: 48           # Down from 64
+
+  # Regularization
+  label_smoothing: 0.05    # Down from 0.1 for better confidence calibration
+
+  # Standard focal loss (sampler handles class balancing)
+  loss:
+    type: "focal"          # Not class_balanced_focal (avoids double-balancing)
+    gamma: 1.5
+
+  # Early stopping -- more patient for smaller dataset
+  early_stopping:
+    patience: 20           # Up from 15
+    min_delta: 0.001
+    monitor: "val_f1_macro"
+    mode: "max"
+
+  # Mixed precision
+  use_amp: true
+
+# Preprocessing
+preprocessing:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  input_range: [0, 1]
+
+# Data augmentation (can be more aggressive for smaller model)
+augmentation:
+  # RandAugment-style
+  rand_augment:
+    enabled: true
+    num_ops: 2
+    magnitude: 9

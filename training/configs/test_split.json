@@ -1,0 +1,18 @@
+{
+  "description": "Holdout test set for consistent benchmarking across all models",
+  "test_wsis": [
+    "Col_x",
+    "Col_y",
+    "Pan_x",
+    "Pan_y",
+    "Pros_x",
+    "Pros_y"
+  ],
+  "test_count": 45,
+  "organs": {
+    "colon": 15,
+    "pancreas": 15,
+    "prostate": 15
+  },
+  "note": "These slides are from PAIP train set, held out for testing. WisePAIP slides (Pan_0051-Pan_0162) are all used for training."
+}

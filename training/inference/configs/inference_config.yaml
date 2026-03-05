@@ -1,0 +1,43 @@
+# Inference Configuration
+# =======================
+
+# Extraction settings
+extraction:
+  level: 0                    # Pyramid level for extraction
+  patch_size: 224             # Patch size in pixels
+  stride: 224                 # Stride between patches (null = patch_size)
+  filter_tissue: true         # Skip background patches
+  tissue_threshold: 0.1       # Minimum tissue fraction
+
+# Inference settings
+inference:
+  batch_size: 32              # Batch size for inference
+  device: "cuda"              # Device (cuda/cpu)
+  use_amp: true               # Automatic mixed precision
+
+# Export settings
+export:
+  # Thresholds for GeoJSON export (for AUC assessment)
+  thresholds: [0.5, 0.7, 0.85, 0.9, 0.95]
+  
+  # Export separate GeoJSON per class
+  per_class: true
+  
+  # Class colors (RGB) for QuPath
+  colors:
+    PNI: [255, 0, 0]          # Red - high visibility
+    tumor: [0, 180, 0]        # Green
+    nerve: [255, 200, 0]      # Yellow/Orange
+    benign: [100, 100, 255]   # Blue
+
+# Activation maps
+activation_maps:
+  enabled: false              # Generate activation maps
+  save_images: false          # Save individual activation map images
+  classes: null               # Classes to generate for (null = all)
+  overlay_alpha: 0.5          # Blend factor for overlay
+
+# Probability heatmaps (full-slide)
+heatmaps:
+  enabled: true               # Generate probability heatmaps
+  colormap: "hot"             # Matplotlib colormap

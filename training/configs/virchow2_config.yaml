@@ -1,0 +1,225 @@
+# Virchow2 Model Configuration for PNI Classification
+# =====================================================
+# LINEAR PROBING APPROACH - Recommended for foundation models
+#
+# Virchow2 is a foundation model from Paige AI pretrained on 3M+ pathology images
+# using DINOv2 self-supervised learning. For downstream tasks, linear probing
+# (freezing backbone, training only classifier) often matches full fine-tuning.
+#
+# Phase 1: Linear Probing (current config)
+#   - Freeze backbone, train classifier head
+#   - Higher LR (1e-3), fewer epochs (15)
+#   - Fast training (~30 min/epoch)
+#
+# Phase 2: Optional Fine-tuning (change training_mode to "fine_tune")
+#   - Unfreeze backbone with very low LR
+#   - Use layer_decay for differential LR
+
+# =============================================================================
+# DATA CONFIGURATION
+# =============================================================================
+data:
+  # Dataset roots - set these to your patch directories
+  # When running inside Docker, /data is the recommended mount point for datasets
+  paip_train_root: "/data/paip_train/patches"
+  wisepaip_root: "/data/wisepaip_train/patches"
+  validtest_root: "/data/validtest/patches"
+  
+  # Split configuration
+  test_split_file: "/workspace/training/configs/test_split.json"
+  val_ratio: 0.15  # 15% of training slides for validation
+  
+  # Patch configuration
+  patch_size: 224  # Virchow2 native input size
+  levels: [0]      # Single magnification for linear probing (faster)
+  
+  # CLASS CAPPING - Critical for handling extreme imbalance
+  # Apply to BOTH train and validation for fair comparison
+  max_patches_per_class: 20000       # Training cap
+  val_max_patches_per_class: 10000   # Validation cap (smaller for speed)
+  
+  # DataLoader settings (optimized for frozen backbone - less memory)
+  batch_size: 32          # Larger batch (backbone frozen = less memory)
+  val_batch_size: 64      # Even larger for validation (no grads)
+  num_workers: 8
+  pin_memory: true
+
+# =============================================================================
+# MODEL CONFIGURATION
+# =============================================================================
+model:
+  name: "virchow2"
+  source: "huggingface"
+  model_id: "paige-ai/Virchow2"
+  
+  # Architecture details (Virchow2 uses SwiGLU MLP)
+  architecture:
+    type: "vit_huge"           # ViT-H/14 architecture
+    input_size: 224
+    patch_size: 14             # ViT patch size (not WSI patch)
+    embed_dim: 1280            # Hidden dimension per token
+    final_embed_dim: 2560      # class_token + mean(patch_tokens) concatenated
+    num_heads: 16
+    depth: 32                  # Number of transformer blocks
+    mlp_layer: "SwiGLUPacked"  # Virchow2 uses SwiGLU activation
+    act_layer: "SiLU"
+    
+  # Multi-magnification configuration
+  # DISABLED for linear probing (simpler, faster)
+  multi_magnification:
+    enabled: false
+    strategy: "late_fusion"
+    levels: [0]
+    fusion_dim: 512
+    
+  # Training mode - LINEAR PROBING
+  # Options: "feature_extract" (freeze backbone), "fine_tune", "lora"
+  training_mode: "feature_extract"
+  
+  # Classifier head configuration
+  # Input is 2560-dim (class_token 1280 + mean_patch_tokens 1280)
+  classifier:
+    hidden_dims: [512, 256]    # Smaller head for linear probing
+    dropout: 0.4               # Higher dropout (only training head)
+    activation: "gelu"
+    use_layer_norm: true
+
+# =============================================================================
+# CLASS CONFIGURATION
+# =============================================================================
+classes:
+  num_classes: 4
+  names: ["PNI", "tumor", "nerve", "benign"]
+  
+  # Class balancing strategy
+  balancing:
+    strategy: "fixed"          # Simple fixed weights for linear probing
+    
+    oversample_factor:
+      PNI: 3.0                 # Heavily oversample PNI
+      nerve: 2.0               # Moderately oversample nerve
+      tumor: 1.0
+      benign: 1.0
+
+# =============================================================================
+# TRAINING CONFIGURATION - LINEAR PROBING
+# =============================================================================
+training:
+  epochs: 15                   # Fewer epochs for linear probing
+  
+  # Optimizer - Higher LR for classifier head (backbone frozen)
+  optimizer: "adamw"
+  lr: 1e-3                     # Higher LR when only training head
+  weight_decay: 0.01           # Lower weight decay
+  
+  # No layer decay needed (backbone frozen)
+  layer_decay: null
+  backbone_lr_mult: 0.0        # Backbone frozen
+  
+  # Learning rate schedule
+  scheduler: "cosine"
+  warmup_epochs: 2             # Short warmup
+  min_lr: 1e-6
+  
+  # Gradient settings
+  grad_clip: 1.0
+  accumulate_grad_batches: 2   # Effective batch size = 32 * 2 = 64
+  
+  # Loss function - PNI-focused
+  loss:
+    type: "pni_focused"
+    gamma: 2.0                 # Focal loss gamma
+    beta: 0.9999               # Effective number beta
+    pni_fn_penalty: 3.0        # 3x extra weight for PNI
+  
+  # Label smoothing
+  label_smoothing: 0.1
+  
+  # Early stopping - Lower patience for linear probing
+  early_stopping:
+    patience: 5                # Stop quickly if not improving
+    min_delta: 0.001
+    monitor: "val_f1_PNI"
+    mode: "max"
+  
+  # Mixed precision
+  use_amp: true
+
+  # Validation frequency
+  val_every_n_epochs: 1        # Validate every epoch (fast with capping)
+
+# =============================================================================
+# PREPROCESSING (Virchow2-specific)
+# =============================================================================
+preprocessing:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  input_range: [0, 1]
+
+# =============================================================================
+# AUGMENTATION CONFIGURATION
+# =============================================================================
+# Minimal augmentation for linear probing - features are already robust
+augmentation:
+  geometric:
+    horizontal_flip: 0.5
+    vertical_flip: 0.5
+    rotation_90: true
+    
+  color:
+    brightness: 0.1
+    contrast: 0.1
+    saturation: 0.1
+    hue: 0.02
+    
+  stain:
+    enabled: false             # Disabled for linear probing
+    hed_theta: 0.0
+    
+  advanced:
+    gaussian_blur: 0.0
+    gaussian_noise: 0.0
+    coarse_dropout: 0.05       # Light cutout only
+    elastic_transform: 0.0
+
+# =============================================================================
+# EVALUATION CONFIGURATION
+# =============================================================================
+evaluation:
+  metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_weighted"
+    - "f1_per_class"
+    - "auc_roc"
+    - "confusion_matrix"
+    - "precision_per_class"
+    - "recall_per_class"
+  
+  primary_metric: "val_f1_PNI"
+  pni_threshold: 0.5
+
+# =============================================================================
+# LOGGING CONFIGURATION
+# =============================================================================
+logging:
+  project_name: "pni_virchow2"
+  experiment_name: "virchow2_linear_probe"
+  use_wandb: false
+  use_tensorboard: true
+  log_every_n_steps: 50
+  save_top_k: 3
+
+# =============================================================================
+# HARDWARE CONFIGURATION
+# =============================================================================
+hardware:
+  accelerator: "gpu"
+  devices: 1
+  precision: "16-mixed"
+
+# =============================================================================
+# MISC
+# =============================================================================
+seed: 42
+debug: false

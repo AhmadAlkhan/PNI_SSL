@@ -1,0 +1,167 @@
+# ConvNeXtV2 Model Configuration V2 - FIXED for proper confidence calibration
+# ============================================================================
+# KEY FIXES:
+# 1. NO label smoothing - allows model to be confident
+# 2. Standard focal loss (NO class-balanced weights in loss - sampler handles balancing)
+# 3. Lower gamma for less aggressive hard example mining
+# 4. Increased patience for better convergence
+# 5. Monitor PNI F1 specifically
+
+# Data Configuration (same as base)
+data:
+  paip_train_root: "/data/patches_bbox_train_paip"
+  wisepaip_root: "/data/wisepaip_labeled_patches"
+  validtest_root: "/data/unlabeled_patches_validtest"
+  test_split_file: "/workspace/training/configs/test_split.json"
+  val_ratio: 0.15
+  patch_size: 224
+  levels: [0, 1]
+  max_patches_per_class: 15000
+  batch_size: 32
+  num_workers: 8
+  pin_memory: true
+
+model:
+  name: "convnextv2"
+  source: "timm"
+  model_id: "convnextv2_base.fcmae_ft_in22k_in1k"
+  
+  architecture:
+    type: "cnn"
+    input_size: 224
+    
+  variant: "base"
+  
+  # Classifier head - moderate dropout
+  classifier:
+    hidden_dims: [512]
+    dropout: 0.3  # Reduced from 0.4 - less regularization needed without label smoothing
+    activation: "gelu"
+  
+  # Drop path for regularization
+  drop_path_rate: 0.2  # Reduced from 0.35
+
+# Training parameters - CRITICAL FIXES
+training:
+  # Learning rate
+  lr: 3e-5  # Slightly lower for more stable training
+  
+  # Optimizer
+  optimizer: "adamw"
+  weight_decay: 0.01  # Reduced from 0.03
+  
+  # Layer-wise learning rate decay
+  layer_decay: 0.75  # Increased from 0.65 - less aggressive backbone freezing
+  
+  # Backbone learning rate multiplier
+  backbone_lr_mult: 0.1
+  
+  # Scheduler
+  scheduler: "cosine"
+  warmup_epochs: 5  # Reduced from 8
+  min_lr: 1e-7
+  
+  # Batch size with gradient accumulation
+  batch_size: 32  # Increased from 24
+  accumulate_grad_batches: 1  # No accumulation needed
+  
+  # FIX #1: NO LABEL SMOOTHING - Critical for confidence!
+  label_smoothing: 0.0  # Changed from 0.15 - allow model to be confident!
+  
+  # Mixed precision
+  use_amp: true
+  
+  # FIX #2: Standard focal loss - sampler already handles class balancing!
+  # Don't double-balance with both sampler AND loss function
+  loss:
+    type: "focal"  # Changed from "class_balanced_focal"
+    gamma: 1.0     # Reduced from 1.5 - less aggressive hard example mining
+    # NO class weights in loss - the ProgressiveBalancedSampler handles this!
+  
+  # FIX #3: Increased patience for better convergence
+  early_stopping:
+    patience: 25  # Increased from 15
+    min_delta: 0.0005  # More sensitive
+    monitor: "val_f1_PNI"  # Monitor PNI specifically instead of macro
+    mode: "max"
+  
+  # Gradient clipping
+  grad_clip: 1.0
+
+# Class balancing - ONLY via sampler (not loss function)
+classes:
+  num_classes: 4
+  names: ["PNI", "tumor", "nerve", "benign"]
+  
+  balancing:
+    strategy: "progressive"
+    start_ratio: 0.4   # Start moderately balanced
+    end_ratio: 0.8     # Don't go full class-balanced (prevents over-prediction)
+
+# Preprocessing
+preprocessing:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  input_range: [0, 1]
+
+# EMA - slightly lower decay for faster adaptation
+ema:
+  enabled: true
+  decay: 0.999  # Reduced from 0.9999 for faster response
+
+# Augmentation - slightly reduced to prevent overfitting on augmented PNI
+augmentation:
+  geometric:
+    horizontal_flip: 0.5
+    vertical_flip: 0.5
+    rotation_90: true
+    
+  color:
+    brightness: 0.15  # Reduced from 0.2
+    contrast: 0.15
+    saturation: 0.15
+    hue: 0.08
+    
+  stain:
+    enabled: true
+    hed_light_range: [-0.08, 0.08]  # Reduced
+    hed_dark_range: [-0.08, 0.08]
+    
+  advanced:
+    gaussian_blur: 0.1
+    gaussian_noise: 0.1
+    coarse_dropout: 0.1  # Reduced from 0.15
+    elastic_transform: 0.05  # Reduced from 0.1
+    
+  # Disable extra PNI augmentation - can cause over-prediction
+  pni_extra:
+    enabled: false  # Disabled - sampler already oversamples PNI
+
+# Evaluation Configuration
+evaluation:
+  metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_weighted"
+    - "f1_per_class"
+    - "auc_roc"
+    - "confusion_matrix"
+  primary_metric: "f1_PNI"  # Focus on PNI specifically
+  pni_threshold: 0.5
+
+# Logging Configuration
+logging:
+  project_name: "pni_classification"
+  use_wandb: true
+  use_tensorboard: true
+  log_every_n_steps: 50
+  save_top_k: 3
+
+# Hardware Configuration
+hardware:
+  accelerator: "gpu"
+  devices: 1
+  precision: "16-mixed"
+
+# Random seed
+seed: 42

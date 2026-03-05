@@ -1,0 +1,155 @@
+# Base Configuration for PNI Classification Training
+# =================================================
+# Optimized for extreme class imbalance (PNI:Tumor ratio ~1:40)
+
+# Data Configuration
+data:
+  # Dataset roots
+  paip_train_root: "/data/patches_bbox_train_paip"
+  wisepaip_root: "/data/wisepaip_labeled_patches"
+  validtest_root: "/data/unlabeled_patches_validtest"
+  
+  # Split configuration
+  test_split_file: "/workspace/training/configs/test_split.json"
+  val_ratio: 0.15  # 15% of training slides for validation
+  
+  # Patch configuration
+  patch_size: 224
+  levels: [0, 1]  # Train on both levels for generalization
+  
+  # CLASS CAPPING - Critical for handling imbalance!
+  # Caps tumor and benign to prevent bias toward majority classes
+  # PNI and nerve are NOT capped (they're already rare)
+  max_patches_per_class: 15000  # ~2x the PNI count per level
+  
+  # Loading
+  batch_size: 32
+  num_workers: 8
+  pin_memory: true
+
+# Class Configuration
+# class0 = PNI, class1 = tumor, class2 = nerve, class3 = benign
+classes:
+  num_classes: 4
+  names: ["PNI", "tumor", "nerve", "benign"]
+  
+  # Class balancing strategy
+  balancing:
+    # Use progressive balancing: starts gentle, increases minority weight over epochs
+    # This prevents early overfitting on minority classes
+    strategy: "progressive"
+    start_ratio: 0.3   # Start with 30% balance (more uniform sampling)
+    end_ratio: 1.0     # End with full class-balanced sampling
+    
+    # Legacy settings (used if strategy != "progressive")
+    oversample_minority: true
+    oversample_factor:
+      PNI: 2.0      # Additional oversample for PNI
+      nerve: 1.5    # Slight oversample for nerve
+      tumor: 1.0
+      benign: 1.0
+
+# Training Configuration
+training:
+  # Reduced epochs since we're capping data and using aggressive balancing
+  epochs: 50
+  
+  # Optimizer
+  optimizer: "adamw"
+  lr: 1e-4
+  weight_decay: 0.01
+  
+  # Scheduler
+  scheduler: "cosine"
+  warmup_epochs: 5
+  min_lr: 1e-6
+  
+  # Loss function - use class-balanced focal loss for imbalanced data
+  loss:
+    type: "class_balanced_focal"  # Options: "cross_entropy", "focal", "class_balanced_focal", "pni_focused"
+    gamma: 2.0          # Focal loss gamma (higher = more focus on hard examples)
+    beta: 0.9999        # Effective number beta (for class-balanced weighting)
+    pni_fn_penalty: 2.0 # Extra weight for PNI (only used with "pni_focused")
+  
+  # Regularization
+  label_smoothing: 0.1
+  dropout: 0.2
+  
+  # Early stopping - use F1 macro as it's sensitive to minority class performance
+  early_stopping:
+    patience: 15
+    min_delta: 0.001
+    monitor: "val_f1_macro"
+    mode: "max"
+  
+  # Gradient clipping
+  grad_clip: 1.0
+  
+  # Mixed precision
+  use_amp: true
+
+# Augmentation Configuration (pathology-specific)
+augmentation:
+  # Geometric augmentations (always applied)
+  geometric:
+    horizontal_flip: 0.5
+    vertical_flip: 0.5
+    rotation_90: true  # 0, 90, 180, 270 degrees
+    
+  # Color/Stain augmentations (crucial for pathology)
+  color:
+    brightness: 0.2
+    contrast: 0.2
+    saturation: 0.2
+    hue: 0.1
+    
+  # Stain augmentation (H&E specific)
+  stain:
+    enabled: true
+    # Hematoxylin-Eosin color augmentation
+    hed_light_range: [-0.1, 0.1]
+    hed_dark_range: [-0.1, 0.1]
+    
+  # Advanced augmentations
+  advanced:
+    gaussian_blur: 0.1  # probability
+    gaussian_noise: 0.1
+    coarse_dropout: 0.15  # Cutout-like - slightly higher for regularization
+    elastic_transform: 0.1  # Low probability for subtle deformation
+    
+  # PNI-specific augmentation (more aggressive for minority class)
+  pni_extra:
+    enabled: true
+    mixup_alpha: 0.2  # MixUp within PNI class
+    copy_paste: 0.3   # Copy-paste augmentation probability
+
+# Evaluation Configuration
+evaluation:
+  metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_weighted"
+    - "f1_per_class"
+    - "auc_roc"
+    - "confusion_matrix"
+  
+  # Focus on PNI performance
+  primary_metric: "f1_macro"
+  pni_threshold: 0.5  # Classification threshold for PNI
+
+# Logging Configuration
+logging:
+  project_name: "pni_classification"
+  use_wandb: true
+  use_tensorboard: true
+  log_every_n_steps: 50
+  save_top_k: 3
+
+# Hardware Configuration
+hardware:
+  accelerator: "gpu"
+  devices: 1
+  precision: "16-mixed"
+
+# Random seed for reproducibility
+seed: 42

@@ -1,0 +1,59 @@
+# Dockerfile for Virchow2 PNI Classification Training
+# =====================================================
+#
+# Build:
+#   docker build -f Dockerfile.virchow2 -t virchow2-pni:latest .
+#
+# Run training:
+#   docker run --gpus all -v /path/to/data:/data -v /path/to/outputs:/outputs \
+#       virchow2-pni:latest python training/train_virchow2.py \
+#       --config training/configs/virchow2_config.yaml \
+#       --output_dir /outputs
+
+# Use NVIDIA PyTorch base image with CUDA support
+FROM pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime
+
+# Set working directory
+WORKDIR /workspace
+
+# Prevent interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=UTC
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    wget \
+    curl \
+    libgl1-mesa-glx \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
+    libopenslide0 \
+    libopenslide-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements and install Python dependencies
+COPY requirements_virchow2.txt .
+RUN pip install --no-cache-dir -r requirements_virchow2.txt
+
+# Copy the training codebase
+COPY training/ ./training/
+
+# Set environment variables
+ENV PYTHONPATH=/workspace
+ENV TRANSFORMERS_CACHE=/workspace/.cache/huggingface
+ENV HF_HOME=/workspace/.cache/huggingface
+ENV TORCH_HOME=/workspace/.cache/torch
+
+# Create cache and output directories
+RUN mkdir -p /workspace/.cache/huggingface /workspace/.cache/torch /workspace/outputs
+
+# Default command
+CMD ["python", "training/train_virchow2.py", "--config", "training/configs/virchow2_config.yaml", "--output_dir", "/outputs"]
+
+# Labels
+LABEL maintainer="PNI Classification Project"
+LABEL description="Virchow2 model training for Perineural Invasion detection"
+LABEL version="1.0"

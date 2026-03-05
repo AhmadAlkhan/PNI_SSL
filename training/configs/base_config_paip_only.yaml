@@ -1,0 +1,156 @@
+# Base Configuration for PAIP + WisePAIP Training (262 WSIs)
+# ===========================================================
+# Uses PAIP (150 WSIs) + WisePAIP (~112 WSIs):
+#   - ~217 for train+val (105 PAIP + ~112 WisePAIP, split 85/15)
+#   - 45 holdout test from PAIP (same as original)
+#
+# ValidTest data source is DISABLED.
+# Majority class cap set to 10000 (~2/3 of original 15000).
+# PNI and nerve are NOT capped (dataset.py default: cap_all_classes=False).
+
+# Data Configuration
+data:
+  # Dataset roots -- PAIP + WisePAIP (no ValidTest)
+  paip_train_root: "/data/patches_bbox_train_paip"
+  wisepaip_root: "/data/wisepaip_labeled_patches"
+  validtest_root: null                       # Disabled
+
+  # Split configuration (same holdout test set)
+  test_split_file: "/workspace/training/configs/test_split.json"
+  val_ratio: 0.15  # 15% of ~217 remaining slides -> ~33 val, ~184 train
+
+  # Patch configuration
+  patch_size: 224
+  levels: [0, 1]  # Train on both levels for generalization
+
+  # CLASS CAPPING -- reduced for dataset without ValidTest
+  # Only tumor (idx=1) and benign (idx=3) are capped (cap_all_classes=False default)
+  # PNI and nerve remain UNCAPPED (all patches used)
+  max_patches_per_class: 10000  # Down from 15000 (~2/3 of original data)
+
+  # Loading
+  batch_size: 32
+  num_workers: 8
+  pin_memory: true
+
+# Class Configuration
+# class0 = PNI, class1 = tumor, class2 = nerve, class3 = benign
+classes:
+  num_classes: 4
+  names: ["PNI", "tumor", "nerve", "benign"]
+
+  # Class balancing strategy
+  balancing:
+    strategy: "progressive"
+    start_ratio: 0.3
+    end_ratio: 1.0
+
+    # Legacy settings (used if strategy != "progressive")
+    oversample_minority: true
+    oversample_factor:
+      PNI: 2.0
+      nerve: 1.5
+      tumor: 1.0
+      benign: 1.0
+
+# Training Configuration
+training:
+  epochs: 50
+
+  # Optimizer
+  optimizer: "adamw"
+  lr: 1e-4
+  weight_decay: 0.01
+
+  # Scheduler
+  scheduler: "cosine"
+  warmup_epochs: 5
+  min_lr: 1e-6
+
+  # Loss function
+  loss:
+    type: "class_balanced_focal"
+    gamma: 2.0
+    beta: 0.9999
+    pni_fn_penalty: 2.0
+
+  # Regularization
+  label_smoothing: 0.1
+  dropout: 0.2
+
+  # Early stopping
+  early_stopping:
+    patience: 15
+    min_delta: 0.001
+    monitor: "val_f1_macro"
+    mode: "max"
+
+  # Gradient clipping
+  grad_clip: 1.0
+
+  # Mixed precision
+  use_amp: true
+
+# Augmentation Configuration (pathology-specific)
+augmentation:
+  # Geometric augmentations (always applied)
+  geometric:
+    horizontal_flip: 0.5
+    vertical_flip: 0.5
+    rotation_90: true
+
+  # Color/Stain augmentations
+  color:
+    brightness: 0.2
+    contrast: 0.2
+    saturation: 0.2
+    hue: 0.1
+
+  # Stain augmentation (H&E specific)
+  stain:
+    enabled: true
+    hed_light_range: [-0.1, 0.1]
+    hed_dark_range: [-0.1, 0.1]
+
+  # Advanced augmentations
+  advanced:
+    gaussian_blur: 0.1
+    gaussian_noise: 0.1
+    coarse_dropout: 0.15
+    elastic_transform: 0.1
+
+  # PNI-specific augmentation
+  pni_extra:
+    enabled: true
+    mixup_alpha: 0.2
+    copy_paste: 0.3
+
+# Evaluation Configuration
+evaluation:
+  metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_weighted"
+    - "f1_per_class"
+    - "auc_roc"
+    - "confusion_matrix"
+
+  primary_metric: "f1_macro"
+  pni_threshold: 0.5
+
+# Logging Configuration
+logging:
+  project_name: "pni_classification_paip_only"
+  use_wandb: false
+  use_tensorboard: true
+  log_every_n_steps: 50
+  save_top_k: 3
+
+# Hardware Configuration
+hardware:
+  accelerator: "gpu"
+  devices: 1
+  precision: "16-mixed"
+
+# Random seed for reproducibility
+seed: 42

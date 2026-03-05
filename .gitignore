@@ -1,0 +1,42 @@
+# Model checkpoints and training outputs
+training/outputs*/
+*.pth
+*.pt
+*.ckpt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+*.so
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Inference results
+inference_results/
+
+# HuggingFace / Torch cache
+.cache/
+
+# Logs and TensorBoard
+runs/
+logs/
+*.log
+tensorboard/
+
+# Environment
+.env
+*.env
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

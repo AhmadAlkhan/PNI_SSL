@@ -1,0 +1,214 @@
+# ConvNeXtV2 Stage 2 Configuration - Binary PNI Classifier (Precision Booster)
+# ===========================================================================
+# This config fine-tunes ConvNeXtV2 backbone for BINARY classification: PNI vs Non-PNI
+# 
+# Two-Stage Pipeline:
+#   Stage 1: 4-class classifier (high recall ~87%) - screens all patches
+#   Stage 2: Fine-tuned binary classifier (this config) - verifies PNI candidates
+#
+# Goal: Maximize PRECISION while maintaining reasonable recall
+
+# =============================================================================
+# DATA CONFIGURATION
+# =============================================================================
+data:
+  # Dataset roots - patches directories
+  paip_train_root: "/data/patches_bbox_train_paip"
+  wisepaip_root: "/data/wisepaip_labeled_patches"
+  validtest_root: "/data/unlabeled_patches_validtest"
+  
+  # Split configuration
+  test_split_file: "/workspace/training/configs/test_split.json"
+  val_ratio: 0.15
+  
+  # Patch configuration
+  patch_size: 224
+  levels: [0, 1]  # Use both magnification levels
+  
+  # Stage 2 uses BALANCED sampling - no heavy class capping
+  # We want the model to see diverse negative examples
+  max_patches_per_class: 20000       # Higher cap for fine-tuning
+  val_max_patches_per_class: 5000    # Balanced validation
+  
+  # DataLoader settings
+  batch_size: 32
+  val_batch_size: 64
+  num_workers: 8
+  pin_memory: true
+
+# =============================================================================
+# MODEL CONFIGURATION
+# =============================================================================
+model:
+  name: "convnextv2"
+  source: "timm"
+  model_id: "convnextv2_base.fcmae_ft_in22k_in1k"
+  
+  architecture:
+    type: "cnn"
+    input_size: 224
+    
+  variant: "base"
+  
+  # Classifier head for BINARY classification (PNI vs Non-PNI)
+  classifier:
+    hidden_dims: [512, 128]
+    dropout: 0.3
+    activation: "gelu"
+  
+  # Regularization
+  drop_path_rate: 0.2
+
+# =============================================================================
+# CLASS CONFIGURATION - BINARY
+# =============================================================================
+classes:
+  num_classes: 2                     # Binary: PNI+Nerve (1) vs Other (0)
+  names: ["other", "pni_nerve"]      # 0 = tumor+benign, 1 = pni+nerve
+  
+  # For Stage 2, map original classes to binary:
+  # Original: [PNI=0, tumor=1, nerve=2, benign=3]
+  # Binary:   [PNI=0, nerve=2 -> positive=1], [tumor=1, benign=3 -> negative=0]
+  binary_mapping:
+    0: 1   # PNI -> positive (pni_nerve)
+    1: 0   # tumor -> negative (other)
+    2: 1   # nerve -> positive (pni_nerve)
+    3: 0   # benign -> negative (other)
+  
+  balancing:
+    strategy: "effective_samples"
+
+# =============================================================================
+# TRAINING CONFIGURATION - FINE-TUNING
+# =============================================================================
+training:
+  epochs: 15                         # Moderate epochs for fine-tuning
+  
+  # Learning rate for fine-tuning
+  optimizer: "adamw"
+  lr: 2e-5                           # Low LR for fine-tuning
+  weight_decay: 0.01
+  
+  # Layer-wise LR decay - helps with fine-tuning
+  layer_decay: 0.75                  # Earlier layers get lower LR
+  backbone_lr_mult: 0.1              # Backbone at 10% of head LR
+  
+  # Learning rate schedule
+  scheduler: "cosine"
+  warmup_epochs: 2
+  min_lr: 1e-7
+  
+  # Gradient settings
+  batch_size: 32
+  grad_clip: 1.0
+  accumulate_grad_batches: 2         # Effective batch size = 32 * 2 = 64
+  
+  # Loss function - BALANCED for precision
+  # No extra PNI penalty - we want balanced precision/recall
+  loss:
+    type: "focal"                    # Focal loss for hard examples
+    gamma: 2.0
+    beta: 0.9999
+  
+  label_smoothing: 0.05              # Light smoothing
+  
+  # Early stopping
+  early_stopping:
+    patience: 8
+    min_delta: 0.001
+    monitor: "val_f1_pni"            # Monitor PNI F1 (binary class 1)
+    mode: "max"
+  
+  use_amp: true
+
+# =============================================================================
+# PREPROCESSING
+# =============================================================================
+preprocessing:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  input_range: [0, 1]
+
+# =============================================================================
+# AUGMENTATION - Moderate for fine-tuning
+# =============================================================================
+augmentation:
+  geometric:
+    horizontal_flip: 0.5
+    vertical_flip: 0.5
+    rotation_90: true
+    
+  color:
+    brightness: 0.15
+    contrast: 0.15
+    saturation: 0.15
+    hue: 0.05
+    
+  stain:
+    enabled: true
+    hed_light_range: [-0.08, 0.08]
+    hed_dark_range: [-0.08, 0.08]
+    
+  advanced:
+    gaussian_blur: 0.1
+    gaussian_noise: 0.1
+    coarse_dropout: 0.1
+    elastic_transform: 0.05
+
+# =============================================================================
+# EVALUATION
+# =============================================================================
+evaluation:
+  metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_per_class"
+    - "auc_roc"
+    - "confusion_matrix"
+    - "precision_per_class"
+    - "recall_per_class"
+  
+  primary_metric: "val_f1_pni"
+  
+  # Threshold tuning for optimal precision-recall
+  pni_threshold: 0.5
+  tune_threshold: true               # Find optimal threshold on validation
+
+# =============================================================================
+# LOGGING
+# =============================================================================
+logging:
+  project_name: "pni_convnextv2_stage2"
+  experiment_name: "convnextv2_binary_finetune"
+  use_wandb: false
+  use_tensorboard: true
+  log_every_n_steps: 50
+  save_top_k: 3
+
+# =============================================================================
+# HARDWARE
+# =============================================================================
+hardware:
+  accelerator: "gpu"
+  devices: 1
+  precision: "16-mixed"
+
+# =============================================================================
+# STAGE 2 SPECIFIC SETTINGS
+# =============================================================================
+stage2:
+  # Path to Stage 1 model checkpoint
+  # Best ConvNeXt Stage 1: outputs/convnextv2_[xxxx]/best_model.pth
+  stage1_model_path: "outputs/convnextv2_[xxxx]/best_model.pth"
+  
+  # Training data options:
+  # - "all": Use all patches (convert to binary labels)
+  # - "stage1_positives": Only patches Stage 1 predicted as PNI + hard negatives
+  # - "hard_mining": Focus on misclassified samples from Stage 1
+  training_data_mode: "all"
+
+# =============================================================================
+# MISC
+# =============================================================================
+seed: 42
+debug: false

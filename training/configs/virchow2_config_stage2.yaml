@@ -1,0 +1,240 @@
+# Virchow2 Stage 2 Configuration - Binary PNI Classifier (Precision Booster)
+# ===========================================================================
+# This config fine-tunes Virchow2 backbone for BINARY classification: PNI vs Non-PNI
+# 
+# Two-Stage Pipeline:
+#   Stage 1: Linear probe (high recall ~93%) - screens all patches
+#   Stage 2: Fine-tuned binary classifier (this config) - verifies PNI candidates
+#
+# Training Data: Uses patches predicted as PNI by Stage 1, plus hard negatives
+# Goal: Maximize PRECISION while maintaining reasonable recall
+
+# =============================================================================
+# DATA CONFIGURATION
+# =============================================================================
+data:
+  # Dataset roots - set these to your patch directories
+  # When running inside Docker, /data is the recommended mount point for datasets
+  paip_train_root: "/data/paip_train/patches"
+  wisepaip_root: "/data/wisepaip_train/patches"
+  validtest_root: "/data/validtest/patches"
+  
+  # Split configuration
+  test_split_file: "/workspace/training/configs/test_split.json"
+  val_ratio: 0.15
+  
+  # Patch configuration
+  patch_size: 224
+  levels: [0]  # Single magnification for efficiency
+  
+  # Stage 2 uses BALANCED sampling - no heavy class capping
+  # We want the model to see diverse negative examples
+  max_patches_per_class: 30000       # Higher cap for fine-tuning
+  val_max_patches_per_class: 5000    # Balanced validation
+  
+  # DataLoader settings (fine-tuning needs smaller batch due to gradients)
+  batch_size: 16
+  val_batch_size: 32
+  num_workers: 8
+  pin_memory: true
+
+# =============================================================================
+# MODEL CONFIGURATION
+# =============================================================================
+model:
+  name: "virchow2"
+  source: "huggingface"
+  model_id: "paige-ai/Virchow2"
+  
+  architecture:
+    type: "vit_huge"
+    input_size: 224
+    patch_size: 14
+    embed_dim: 1280
+    final_embed_dim: 2560
+    num_heads: 16
+    depth: 32
+    mlp_layer: "SwiGLUPacked"
+    act_layer: "SiLU"
+    
+  multi_magnification:
+    enabled: false
+    strategy: "late_fusion"
+    levels: [0]
+    fusion_dim: 512
+    
+  # FINE-TUNE mode - unfreeze backbone with low LR
+  training_mode: "fine_tune"
+  
+  # Classifier head for BINARY classification (PNI vs Non-PNI)
+  classifier:
+    hidden_dims: [512, 128]
+    dropout: 0.3
+    activation: "gelu"
+    use_layer_norm: true
+
+# =============================================================================
+# CLASS CONFIGURATION - BINARY
+# =============================================================================
+classes:
+  num_classes: 2                     # Binary: PNI (1) vs Non-PNI (0)
+  names: ["non_pni", "pni"]          # 0 = non_pni, 1 = pni
+  
+  # For Stage 2, map original classes to binary:
+  # Original: [PNI=0, tumor=1, nerve=2, benign=3]
+  # Binary:   [PNI=0 -> pni=1], [tumor=1, nerve=2, benign=3 -> non_pni=0]
+  binary_mapping:
+    0: 1   # PNI -> pni (positive class)
+    1: 0   # tumor -> non_pni
+    2: 0   # nerve -> non_pni  
+    3: 0   # benign -> non_pni
+  
+  balancing:
+    strategy: "effective_samples"
+    
+    oversample_factor:
+      pni: 2.0
+      non_pni: 1.0
+
+# =============================================================================
+# TRAINING CONFIGURATION - FINE-TUNING
+# =============================================================================
+training:
+  epochs: 10                         # Fewer epochs for fine-tuning
+  
+  # Lower LR for fine-tuning pretrained model
+  optimizer: "adamw"
+  lr: 1e-5                           # Very low LR for backbone
+  weight_decay: 0.01
+  
+  # Layer-wise LR decay - critical for ViT fine-tuning
+  layer_decay: 0.75                  # Earlier layers get lower LR
+  backbone_lr_mult: 0.1              # Backbone at 10% of head LR
+  
+  # Learning rate schedule
+  scheduler: "cosine"
+  warmup_epochs: 1
+  min_lr: 1e-7
+  
+  # Gradient settings
+  grad_clip: 1.0
+  accumulate_grad_batches: 4         # Effective batch size = 16 * 4 = 64
+  
+  # Loss function - BALANCED for precision
+  # No extra PNI penalty - we want balanced precision/recall
+  loss:
+    type: "focal"                    # Focal loss for hard examples
+    gamma: 2.0
+    beta: 0.9999
+    pni_fn_penalty: 1.0              # NO extra penalty (balanced)
+  
+  label_smoothing: 0.05              # Light smoothing
+  
+  # Early stopping
+  early_stopping:
+    patience: 5
+    min_delta: 0.001
+    monitor: "val_f1_pni"            # Monitor PNI F1 (binary class 1)
+    mode: "max"
+  
+  use_amp: true
+  val_every_n_epochs: 1
+
+# =============================================================================
+# PREPROCESSING
+# =============================================================================
+preprocessing:
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  input_range: [0, 1]
+
+# =============================================================================
+# AUGMENTATION - Moderate for fine-tuning
+# =============================================================================
+augmentation:
+  geometric:
+    horizontal_flip: 0.5
+    vertical_flip: 0.5
+    rotation_90: true
+    
+  color:
+    brightness: 0.15
+    contrast: 0.15
+    saturation: 0.15
+    hue: 0.03
+    
+  stain:
+    enabled: true
+    hed_theta: 0.02                  # Light stain augmentation
+    
+  advanced:
+    gaussian_blur: 0.05
+    gaussian_noise: 0.05
+    coarse_dropout: 0.1
+    elastic_transform: 0.0
+
+# =============================================================================
+# EVALUATION
+# =============================================================================
+evaluation:
+  metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_per_class"
+    - "auc_roc"
+    - "confusion_matrix"
+    - "precision_per_class"
+    - "recall_per_class"
+  
+  primary_metric: "val_f1_pni"
+  
+  # Threshold tuning for optimal precision-recall
+  pni_threshold: 0.5
+  tune_threshold: true               # Find optimal threshold on validation
+
+# =============================================================================
+# LOGGING
+# =============================================================================
+logging:
+  project_name: "pni_virchow2_stage2"
+  experiment_name: "virchow2_binary_finetune"
+  use_wandb: false
+  use_tensorboard: true
+  log_every_n_steps: 50
+  save_top_k: 3
+
+# =============================================================================
+# HARDWARE
+# =============================================================================
+hardware:
+  accelerator: "gpu"
+  devices: 1
+  precision: "16-mixed"
+
+# =============================================================================
+# STAGE 2 SPECIFIC SETTINGS
+# =============================================================================
+stage2:
+  # Path to Stage 1 model (for generating training data or inference)
+  # Set this to your Stage 1 best checkpoint, e.g.:
+  # outputs/virchow2_[xxxx]/best_model.pth
+  stage1_model_path: "outputs/virchow2_[xxxx]/best_model.pth"
+  
+  # Training data options:
+  # - "all": Use all patches (convert to binary labels)
+  # - "stage1_positives": Only patches Stage 1 predicted as PNI + hard negatives
+  # - "hard_mining": Focus on misclassified samples from Stage 1
+  training_data_mode: "all"
+  
+  # Hard negative mining settings (if training_data_mode = "hard_mining")
+  hard_negative_ratio: 3.0           # 3 hard negatives per PNI sample
+  
+  # Inference settings
+  use_stage1_filter: true            # In inference, only run Stage 2 on Stage 1 positives
+  stage1_threshold: 0.3              # Lower threshold for Stage 1 to maximize recall
+
+# =============================================================================
+# MISC
+# =============================================================================
+seed: 42
+debug: false
