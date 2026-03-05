@@ -11,8 +11,8 @@
 # Data Configuration
 data:
   # Dataset roots -- PAIP + WisePAIP (no ValidTest)
-  paip_train_root: "/data/patches_bbox_train_paip"
-  wisepaip_root: "/data/wisepaip_labeled_patches"
+  paip_train_root: "/data/paip/patches"
+  wisepaip_root: "/data/wisepaip/patches"
   validtest_root: null                       # Disabled
 
   # Split configuration (same holdout test set)

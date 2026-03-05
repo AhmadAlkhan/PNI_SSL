@@ -14,8 +14,8 @@
 #   - classifier dropout: 0.25 (slightly up from SSL's 0.2 for less data)
 
 data:
-  paip_train_root: "/data/patches_bbox_train_paip"
-  wisepaip_root: "/data/wisepaip_labeled_patches"
+  paip_train_root: "/data/paip/patches"
+  wisepaip_root: "/data/wisepaip/patches"
   validtest_root: null
   test_split_file: "/workspace/training/configs/test_split.json"
   val_ratio: 0.15

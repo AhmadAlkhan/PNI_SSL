@@ -68,21 +68,18 @@ Patches must be extracted from the raw WSIs before training. The expected patch 
 
 ```
 /data/
-├── patches_bbox_train_paip/       # PAIP + WisePAIP labeled patches
+├── paip/patches/          # PAIP labeled patches
 │   └── <slide_id>/
-│       └── <class>/               # PNI, tumor, nerve, benign
+│       └── <class>/       # PNI, tumor, nerve, benign
 │           └── img/
 │               └── *.png
-├── wisepaip_labeled_patches/      # (may be merged with the above)
-├── unlabeled_patches_validtest/   # ValidTest patches (optional)
-├── paip_train/patches/            # Alternative layout used by Virchow2 configs
-├── wisepaip_train/patches/
-├── validtest/patches/
-└── svs_folder/                    # Raw WSI files for inference
+├── wisepaip/patches/      # WisePAIP labeled patches (same structure)
+├── validtest/patches/     # ValidTest patches (optional)
+└── svs_folder/            # Raw WSI files for inference
     └── <Organ>_PNI2021chall_train_<num>.svs
 ```
 
-> The `base_config.yaml` (EfficientNet/ConvNeXtV2) and `virchow2_config.yaml` use slightly different directory names; update the `data:` section of the relevant YAML config to match your layout before training.
+> If your patch directories are named differently, update the `paip_train_root`, `wisepaip_root`, and `validtest_root` fields in the relevant YAML config before training.
 
 ---
 
@@ -158,9 +155,9 @@ Edit the data paths in the relevant config if your directory layout differs from
 
 ```yaml
 data:
-  paip_train_root: "/data/patches_bbox_train_paip"
-  wisepaip_root:   "/data/wisepaip_labeled_patches"
-  validtest_root:  "/data/unlabeled_patches_validtest"
+  paip_train_root: "/data/paip/patches"
+  wisepaip_root:   "/data/wisepaip/patches"
+  validtest_root:  "/data/validtest/patches"
   test_split_file: "/workspace/training/configs/test_split.json"
 ```
 

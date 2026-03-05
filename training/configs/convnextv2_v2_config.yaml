@@ -9,9 +9,9 @@
 
 # Data Configuration (same as base)
 data:
-  paip_train_root: "/data/patches_bbox_train_paip"
-  wisepaip_root: "/data/wisepaip_labeled_patches"
-  validtest_root: "/data/unlabeled_patches_validtest"
+  paip_train_root: "/data/paip/patches"
+  wisepaip_root: "/data/wisepaip/patches"
+  validtest_root: "/data/validtest/patches"
   test_split_file: "/workspace/training/configs/test_split.json"
   val_ratio: 0.15
   patch_size: 224

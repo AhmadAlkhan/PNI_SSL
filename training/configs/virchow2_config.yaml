@@ -21,8 +21,8 @@
 data:
   # Dataset roots - set these to your patch directories
   # When running inside Docker, /data is the recommended mount point for datasets
-  paip_train_root: "/data/paip_train/patches"
-  wisepaip_root: "/data/wisepaip_train/patches"
+  paip_train_root: "/data/paip/patches"
+  wisepaip_root: "/data/wisepaip/patches"
   validtest_root: "/data/validtest/patches"
   
   # Split configuration
