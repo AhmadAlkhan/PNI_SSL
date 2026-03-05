@@ -368,16 +368,6 @@ Key config parameters to update before training:
 ## Citation
 
 If you use this code or find this benchmark helpful, please cite:
-
-```bibtex
-@article{your_citation_here,
-  title   = {SSL vs. Non-SSL for Perineural Invasion Detection: A Benchmark},
-  author  = {Your Name and Co-authors},
-  journal = {Journal Name},
-  year    = {2026}
-}
-```
-
 ---
 
 ## License
